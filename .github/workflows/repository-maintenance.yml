@@ -1,0 +1,44 @@
+name: Monthly static maintenance
+on:
+  schedule:
+    - cron: '43 5 13 * *'
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths: ['**/*.py', '**/*.ino', '**/requirements.txt', '.github/workflows/repository-maintenance.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Parse tracked Python source and inventory firmware
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import ast
+          import os
+          import subprocess
+          from pathlib import Path
+          files = [Path(os.fsdecode(p)) for p in subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0") if p]
+          sources = [p for p in files if p.suffix == ".py"]
+          assert sources, "No Python sources found"
+          for p in sources:
+              if p.is_symlink() or not p.is_file():
+                  raise SystemExit("Unexpected Python source type")
+              try:
+                  ast.parse(p.read_bytes(), filename=str(p))
+              except (SyntaxError, ValueError, UnicodeError):
+                  raise SystemExit("Python syntax validation failed; source omitted") from None
+          print("Python files parsed:", len(sources))
+          print("Tracked Arduino sketches:", sum(p.suffix == ".ino" for p in files))
+          print("Tracked requirements manifests:", sum(p.name == "requirements.txt" for p in files))
+          print("Static checks only: no dependencies installed or application code executed.")
+          PY
